@@ -12,10 +12,25 @@
   ],
   "headers": [
     {
-      "source": "/(hm\\.js|favicon\\.ico)",
+      "source": "/(hm\\.js|favicon\\.ico|favicon\\.svg)",
       "headers": [
-        { "key": "Vercel-CDN-Cache-Control", "value": "public, s-maxage=60" },
-        { "key": "Vercel-Cache-Tag", "value": "static" }
+        {
+          "key": "Vercel-CDN-Cache-Control",
+          "value": "public, s-maxage=60"
+        },
+        {
+          "key": "Vercel-Cache-Tag",
+          "value": "static"
+        }
+      ]
+    },
+    {
+      "source": "/((?!hm\\.js|favicon\\.ico|favicon\\.svg|api/fonts/|api/world\\.json).*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "private, no-store"
+        }
       ]
     }
   ]
