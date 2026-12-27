@@ -4,6 +4,10 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-07-28",
   "compatibility_flags": ["nodejs_compat"],
+  "cache": {
+    "enabled": true,
+    "cross_version_cache": true
+  }
 
   // Observability is on so `wrangler tail` and the dashboard's Logs view work
   // out of the box. Drop head_sampling_rate if your traffic grows a lot.
