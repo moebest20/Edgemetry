@@ -7,7 +7,7 @@
   "cache": {
     "enabled": true,
     "cross_version_cache": true
-  }
+  },
 
   // Observability is on so `wrangler tail` and the dashboard's Logs view work
   // out of the box. Drop head_sampling_rate if your traffic grows a lot.
