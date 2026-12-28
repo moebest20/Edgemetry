@@ -13,7 +13,7 @@
   // out of the box. Drop head_sampling_rate if your traffic grows a lot.
   "observability": {
     "enabled": true,
-    "head_sampling_rate": 1
+    "head_sampling_rate": 0.1
   },
 
   // D1 is the only resource this Worker needs.
