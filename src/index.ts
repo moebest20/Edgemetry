@@ -1,6 +1,5 @@
 import { type Context, Hono } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { captchaEnabled, verifyPrivCaptcha } from './privcaptcha';
 
 import {
   SESSION_COOKIE,
@@ -211,21 +210,11 @@ function securityHeaders(scriptSrc: string, extraCsp: string[] = []): Record<str
 /** Sign-in and setup run no script at all, so none needs to be allowed. */
 const PAGE_HEADERS = securityHeaders("'none'");
 
-/**
- * The sign-in page when PrivCaptcha is enabled. The widget is an iframe served
- * from privcaptcha.com, and the parent page calls /api/v1/challenge and
- * /api/v1/solve over fetch — so script, frame, connect and img all need the
- * origin allowlisted. Everything else stays locked to 'self'.
- */
-const LOGIN_HEADERS_CAPTCHA = securityHeaders("'self' https://privcaptcha.com", [
-  "frame-src https://privcaptcha.com",
-  "connect-src 'self' https://privcaptcha.com",
-  "img-src 'self' https://privcaptcha.com data:",
-]);
-
-/** Pick the right headers for /login based on whether the captcha is configured. */
-function loginHeaders(env: Env): Record<string, string> {
-  return captchaEnabled(env) ? LOGIN_HEADERS_CAPTCHA : PAGE_HEADERS;
+function loginHeaders(nonce: string): Record<string, string> {
+  const h = securityHeaders(`'self' https://captcha.sryze.cc 'nonce-${nonce}'`);
+  h['content-security-policy'] +=
+    "; connect-src 'self' https://captcha.sryze.cc; worker-src blob:";
+  return h;
 }
 
 
@@ -319,17 +308,6 @@ app.post('/login', async (c) => {
   const headers = loginHeaders(c.env);
   const sitekey = captchaEnabled(c.env) ? c.env.PRIVCAPTCHA_SITEKEY : undefined;
 
-  // Redeem the captcha token BEFORE touching the password path. Fail closed:
-  // a missing/unverifiable token is rejected with the same generic message so
-  // nothing here reveals which accounts exist.
-  if (captchaEnabled(c.env)) {
-    const token = String(form['privcaptcha-response'] ?? '');
-    const clientIp = c.req.header('cf-connecting-ip') ?? c.req.header('x-forwarded-for');
-    const result = await verifyPrivCaptcha(c.env.PRIVCAPTCHA_SECRET, token, clientIp);
-    if (!result.success) {
-      return c.html(loginPage('Human verification failed. Please try again.', sitekey), 401, headers);
-    }
-  }
 
   const user = await getUserByEmail(c.env.DB, email);
   // One message for both failure modes — this must not reveal which accounts exist.
