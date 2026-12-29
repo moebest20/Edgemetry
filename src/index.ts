@@ -217,6 +217,55 @@ function loginHeaders(nonce: string): Record<string, string> {
   return h;
 }
 
+const WICKETKEEPER_FIELD = 'wicketkeeper_solution';
+
+async function verifyWicketkeeper(
+  form: Record<string, string | File>,
+  verifyUrl: string | undefined,
+): Promise<'ok' | 'invalid' | 'error'> {
+  if (!verifyUrl) return 'ok'; // 未配置变量时不启用校验（兼作应急恢复入口）
+
+  const raw = form[WICKETKEEPER_FIELD];
+  if (typeof raw !== 'string' || !raw) return 'invalid';
+
+  let solution: { token?: unknown; nonce?: unknown; response?: unknown };
+  try {
+    solution = JSON.parse(raw);
+  } catch {
+    return 'invalid';
+  }
+  if (
+    typeof solution.token !== 'string' ||
+    typeof solution.nonce !== 'string' ||
+    typeof solution.response !== 'string'
+  ) {
+    return 'invalid';
+  }
+
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 5000);
+  try {
+    const res = await fetch(verifyUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: solution.token,
+        nonce: solution.nonce,
+        response: solution.response,
+      }),
+      signal: ctrl.signal,
+    });
+    if (res.status >= 500) return 'error';
+    if (!res.ok) return 'invalid';
+    const body = (await res.json()) as { success?: boolean };
+    return body.success === true ? 'ok' : 'invalid';
+  } catch {
+    return 'error';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 
 app.use('*', async (c, next) => {
   await ensureSchema(c.env.DB);
@@ -292,33 +341,40 @@ app.post('/setup', async (c) => {
 
 app.get('/login', async (c) => {
   if (!(await setupComplete(c.env))) return c.redirect('/setup', 302);
-  return c.html(
-    loginPage(undefined, captchaEnabled(c.env) ? c.env.PRIVCAPTCHA_SITEKEY : undefined),
-    200,
-    loginHeaders(c.env),
-  );
+  const nonce = randomHex(16);
+  return c.html(loginPage(undefined, nonce), 200, loginHeaders(nonce));
 });
 
 app.post('/login', async (c) => {
   if (!(await setupComplete(c.env))) return c.redirect('/setup', 302);
 
   const form = await c.req.parseBody();
+  const nonce = randomHex(16);
+
+  // 先验验证码，再碰 D1 和 PBKDF2，避免机器人消耗 Workers 的 10ms CPU 预算
+  const captcha = await verifyWicketkeeper(form, c.env.WICKETKEEPER_VERIFY_URL);
+  if (captcha !== 'ok') {
+    const msg =
+      captcha === 'error'
+        ? 'Verification service unavailable. Please try again.'
+        : 'Human verification failed or expired. Please verify again.';
+    return c.html(loginPage(msg, nonce), captcha === 'error' ? 503 : 403, loginHeaders(nonce));
+  }
+
   const email = normalizeEmail(String(form.email ?? ''));
   const password = String(form.password ?? '');
-  const headers = loginHeaders(c.env);
-  const sitekey = captchaEnabled(c.env) ? c.env.PRIVCAPTCHA_SITEKEY : undefined;
-
 
   const user = await getUserByEmail(c.env.DB, email);
   // One message for both failure modes — this must not reveal which accounts exist.
   const ok = user !== null && (await verifyPassword(user, password, iterationsFor(c.env)));
   if (!user || !ok) {
-    return c.html(loginPage('Incorrect email or password.', sitekey), 401, headers);
+    return c.html(loginPage('Incorrect email or password.', nonce), 401, loginHeaders(nonce));
   }
 
   setCookie(c, SESSION_COOKIE, await startSession(c.env, user), sessionCookieOptions(isSecure(c.req.url)));
   return c.redirect('/', 302);
 });
+
 
 
 app.post('/logout', (c) => {
