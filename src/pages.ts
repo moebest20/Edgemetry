@@ -212,8 +212,5 @@ export function loginPage(error?: string, nonce = ''): string {
     document.getElementById('signin-btn').disabled = false;
   };
 </script>
-
-       <button type="submit">Sign in</button>
-     </form>`,
   );
 }
