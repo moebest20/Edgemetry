@@ -206,12 +206,12 @@ export function loginPage(error?: string, nonce = ''): string {
      data-challenge-url="https://captcha.sryze.cc/v0/challenge"
      data-callback="onWicketkeeperSolved"></div>
 <button type="submit" id="signin-btn" disabled>Sign in</button>
- </form>
 <script nonce="${nonce}" defer src="https://captcha.sryze.cc/fast.js"></script>
 <script nonce="${nonce}">
   window.onWicketkeeperSolved = () => {
     document.getElementById('signin-btn').disabled = false;
   };
 </script>
+     </form>`,
   );
 }
