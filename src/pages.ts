@@ -178,14 +178,8 @@ export function setupPage(error?: string): string {
   );
 }
 
-function captchaWidget(sitekey?: string): string {
-  if (!sitekey) return '';
-  return `
-     <script src="https://privcaptcha.com/1/api.js" async defer></script>
-     <div class="privcaptcha" data-sitekey="${escapeHtml(sitekey)}"></div>`;
-}
 
-export function loginPage(error?: string, captchaSitekey?: string): string {
+export function loginPage(error?: string, nonce = ''): string {
   return layout(
     'Sign in',
     pitch(
@@ -207,7 +201,18 @@ export function loginPage(error?: string, captchaSitekey?: string): string {
          <input id="password" name="password" type="password" autocomplete="current-password" required>
          <span class="hint">Forgotten it? Reset it with <span style="font-family:var(--mono)">wrangler d1 execute</span>,
            or ask another owner.</span></label>
-            ${captchaWidget(captchaSitekey)}   
+          <div class="wicketkeeper"
+     data-input-name="wicketkeeper_solution"
+     data-challenge-url="https://captcha.sryze.cc/v0/challenge"
+     data-callback="onWicketkeeperSolved"></div>
+<button type="submit" id="signin-btn" disabled>Sign in</button>
+<script nonce="${nonce}" defer src="https://captcha.sryze.cc/fast.js"></script>
+<script nonce="${nonce}">
+  window.onWicketkeeperSolved = () => {
+    document.getElementById('signin-btn').disabled = false;
+  };
+</script>
+
        <button type="submit">Sign in</button>
      </form>`,
   );
