@@ -71,6 +71,7 @@
     // looking for. See the update workflow under .github/workflows.
     "UPDATE_CHECK": "on",
     "workers_dev": false,
+    "preview_urls": false,
     "TRUSTED_PROXY_CIDRS": "43.240.12.0/24,45.125.15.0/24,45.125.35.0/24,103.231.15.0/24,38.60.162.0/24,38.62.163.0/24,130.94.15.0/24,123.254.106.0/24,123.254.105.0/24",  
     "WICKETKEEPER_VERIFY_URL": "https://captcha.sryze.cc/v0/siteverify",
   },
