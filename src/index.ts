@@ -301,7 +301,7 @@ app.use('*', async (c, next) => {
   const peer = c.req.header('cf-connecting-ip') ?? '';
   const cidrs = trustedProxyCidrs(c.env);
   const trusted = cidrs.some((cidr) => ipInCidr(peer, cidr));
-  const mode = (c.env.GUARD_MODE ?? 'log').toLowerCase();
+  const mode = (c.env.GUARD_MODE ?? 'block').toLowerCase();
 
   console.log(JSON.stringify({
     level: 'info',
