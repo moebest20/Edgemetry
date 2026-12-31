@@ -38,11 +38,6 @@ function clientCountry(request: Request): string {
   return (request.cf?.country as string | undefined) ?? ''; // 直连：基于真实 IP，准确
 }
 
-
- async function readBounded(request: Request, limit: number): Promise<string | null> {
-  return new TextDecoder().decode(bytes);
-}
-
 export async function handleIngest(request: Request, env: Env): Promise<Response> {
   const declaredLength = Number(request.headers.get('content-length') ?? '0');
   if (declaredLength > MAX_BODY_BYTES) return beaconResponse(413, 'payload too large');
