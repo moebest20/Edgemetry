@@ -14,6 +14,7 @@ import { ensureSchema, getSetting, setSetting } from './db';
 import { FONT_FACE_CSS, FONT_FILES } from './fonts';
 import { isBreakdownDim } from './dimensions';
 import { FAVICON_SVG } from './favicon';
+import { ipInCidr } from './geo';
 import { corsPreflight, handleIngest } from './ingest';
 import { loginPage, setupPage } from './pages';
 import {
@@ -102,6 +103,21 @@ function cubeEnabled(env: Env): boolean {
 function iterationsFor(env: Env): number {
   const parsed = Number.parseInt(env.PBKDF2_ITERATIONS ?? '', 10);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 15_000;
+}
+
+/**
+ * The CDN edges in front of this Worker, as CIDR blocks.
+ *
+ * These are the addresses the edges *connect from*, not the addresses
+ * visitors come from: `cf-connecting-ip` at the Worker is the edge's own
+ * egress address, so it identifies "this request came through an edge"
+ * rather than "this request came from that visitor".
+ */
+function trustedProxyCidrs(env: Env): string[] {
+  return (env.TRUSTED_PROXY_CIDRS ?? '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
 }
 
 function isSecure(url: string): boolean {
@@ -268,33 +284,37 @@ async function verifyWicketkeeper(
 
 /* ------------------------------------------------------------ edge origin -- */
 
+
 /**
  * Only the CDN edges in front of this Worker may reach it directly.
  *
- * The workers.dev hostname is public — it is printed in this repository's
- * vercel.json — so a request that arrives without the shared secret is
- * refused before it can reach the dashboard, the login form or the ingest
- * endpoint. The edges set it on the way in: Fastly in vcl_recv, the
- * AxisNow/ESA back-to-origin parameters carry it.
+ * The workers.dev hostname is public - it is printed in this repository's
+ * vercel.json - so a request that arrives from anywhere but an edge is
+ * refused before it can touch the dashboard, the login form or the ingest
+ * endpoint.
+ *
+ * GUARD_MODE is "log" by default: it records what it sees without blocking
+ * anything, so the allow-list can be measured first. Set it to "block" once
+ * the addresses in TRUSTED_PROXY_CIDRS are known to be complete.
  */
-const ORIGIN_SECRET_HEADER = 'x-origin-secret';
-
-async function originSecretMatches(provided: string, expected: string): Promise<boolean> {
-  if (!provided || !expected) return false;
-  const enc = new TextEncoder();
-  const [a, b] = await Promise.all([
-    crypto.subtle.digest('SHA-256', enc.encode(provided)),
-    crypto.subtle.digest('SHA-256', enc.encode(expected)),
-  ]);
-  return crypto.subtle.timingSafeEqual(a, b);
-}
-
 app.use('*', async (c, next) => {
-  const expected = c.env.ORIGIN_SECRET;
-  if (expected) {
-    const ok = await originSecretMatches(c.req.header(ORIGIN_SECRET_HEADER) ?? '', expected);
-    if (!ok) return c.text('forbidden', 403);
+  const peer = c.req.header('cf-connecting-ip') ?? '';
+  const cidrs = trustedProxyCidrs(c.env);
+  const trusted = cidrs.some((cidr) => ipInCidr(peer, cidr));
+  const mode = (c.env.GUARD_MODE ?? 'log').toLowerCase();
+
+  console.log(JSON.stringify({
+    level: 'info',
+    host: c.req.header('host'),
+    peer,
+    trusted,
+    guard: mode,
+  }));
+
+  if (!trusted && mode === 'block') {
+    return c.text('forbidden', 403, { 'cache-control': 'no-store' });
   }
+
   await next();
 });
 
