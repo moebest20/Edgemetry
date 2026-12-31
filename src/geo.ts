@@ -147,3 +147,35 @@ export async function getCountry(request: Request, ip: string): Promise<string> 
 
   return country;
 }
+
+
+/**
+ * Whether an address falls inside a CIDR block.
+ *
+ * Only IPv4 for now: every edge in front of this Worker reaches it over
+ * IPv4, so `cf-connecting-ip` is an IPv4 address on every real path.
+ */
+export function ipInCidr(ip: string, cidr: string): boolean {
+  const toInt = (value: string): number | null => {
+    const parts = value.split('.');
+    if (parts.length !== 4) return null;
+    let n = 0;
+    for (const part of parts) {
+      if (!/^\d{1,3}$/.test(part)) return null;
+      const octet = Number.parseInt(part, 10);
+      if (octet > 255) return null;
+      n = (n * 256 + octet) >>> 0;
+    }
+    return n;
+  };
+
+  const [net, bitsRaw] = cidr.split('/');
+  const bits = Number.parseInt(bitsRaw ?? '32', 10);
+  const ipNum = toInt(ip);
+  const netNum = toInt(net ?? '');
+  if (ipNum === null || netNum === null || !Number.isFinite(bits)) return false;
+  if (bits <= 0) return true;
+  if (bits > 32) return false;
+  const mask = (0xffffffff << (32 - bits)) >>> 0;
+  return (ipNum & mask) === (netNum & mask);
+}
