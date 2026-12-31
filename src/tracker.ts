@@ -89,7 +89,7 @@ export function trackerResponse(): Response {
       // Long cache with revalidation: the script almost never changes and the
       // fewer script requests we serve, the more of the 100k/day request budget
       // is left for actual pageviews.
-      'cache-control': 'public, max-age=86400, must-revalidate',
+      'cache-control': 'public, max-age=86400, stale-while-revalidate=604800',
       'access-control-allow-origin': '*',
       'x-content-type-options': 'nosniff',
     },
