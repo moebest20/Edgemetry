@@ -7,6 +7,9 @@
   "cache": {
     "enabled": true,
     "cross_version_cache": true
+   "secrets": {
+    "required": ["ORIGIN_SECRET"]
+  },
   },
 
   // Observability is on so `wrangler tail` and the dashboard's Logs view work
