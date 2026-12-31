@@ -39,7 +39,7 @@ function clientCountry(request: Request): string {
 }
 
 
- async function readBounded(request: Request, limit: number): Promise<string | nu
+ async function readBounded(request: Request, limit: number): Promise<string | nu>
   return new TextDecoder().decode(bytes);
 }
 
