@@ -319,6 +319,12 @@ app.use('*', async (c, next) => {
 });
 
 app.use('*', async (c, next) => {
+  const mode = (c.env.GUARD_MODE ?? 'log').toLowerCase();
+  c.header('x-guard', mode);          // ← 临时探针，验证完删掉
+  // ...
+});
+
+app.use('*', async (c, next) => {
   await ensureSchema(c.env.DB);
   await next();
 });
