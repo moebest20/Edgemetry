@@ -313,38 +313,6 @@ app.onError((err, c) => {
 app.options('/api/event', () => corsPreflight());
 app.post('/api/event', (c) => handleIngest(c.req.raw, c.env));
 
-/* ------------------------------------------------------------ edge origin -- */
-
-/**
- * Only the CDN edges in front of this Worker may reach it directly.
- *
- * The workers.dev hostname is public — it is printed in this repository's
- * vercel.json — so a request that arrives without the shared secret is
- * refused before it can reach the dashboard, the login form or the ingest
- * endpoint. The edges set it on the way in: Fastly in vcl_recv, the
- * AxisNow/ESA back-to-origin parameters carry it.
- */
-const ORIGIN_SECRET_HEADER = 'x-origin-secret';
-
-async function originSecretMatches(provided: string, expected: string): Promise<boolean> {
-  if (!provided || !expected) return false;
-  const enc = new TextEncoder();
-  const [a, b] = await Promise.all([
-    crypto.subtle.digest('SHA-256', enc.encode(provided)),
-    crypto.subtle.digest('SHA-256', enc.encode(expected)),
-  ]);
-  return crypto.subtle.timingSafeEqual(a, b);
-}
-
-app.use('*', async (c, next) => {
-  const expected = c.env.ORIGIN_SECRET;
-  if (expected) {
-    const ok = await originSecretMatches(c.req.header(ORIGIN_SECRET_HEADER) ?? '', expected);
-    if (!ok) return c.text('forbidden', 403);
-  }
-  await next();
-});
-
 /* -------------------------------------------------------------- sessions -- */
 
 app.use('/api/*', async (c, next) => {
