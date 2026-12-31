@@ -7,7 +7,7 @@
   "cache": {
     "enabled": true,
     "cross_version_cache": true
-  }，
+  },
    "secrets": {
     "required": ["ORIGIN_SECRET"]
   },
