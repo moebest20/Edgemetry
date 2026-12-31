@@ -311,6 +311,8 @@ app.use('*', async (c, next) => {
     guard: mode,
   }));
 
+    // 探针：必须在 await next() 之前，且 mode 已声明
+  c.header('x-guard', `${mode}:${trusted}`);
   if (!trusted && mode === 'block') {
     return c.text('forbidden', 403, { 'cache-control': 'no-store' });
   }
@@ -318,11 +320,6 @@ app.use('*', async (c, next) => {
   await next();
 });
 
-app.use('*', async (c, next) => {
-  const mode = (c.env.GUARD_MODE ?? 'log').toLowerCase();
-  c.header('x-guard', mode);          // ← 临时探针，验证完删掉
-  // ...
-});
 
 app.use('*', async (c, next) => {
   await ensureSchema(c.env.DB);
