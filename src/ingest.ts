@@ -5,7 +5,7 @@ import { computeVisitor } from './visitor';
 
 /** Beacon bodies are tiny; anything larger is not one of ours. */
 const MAX_BODY_BYTES = 4096;
-@@ -68,17 +69,9 @@ function referrerHost(referrer: string, siteDomain: string): string {
+function referrerHost(referrer: string, siteDomain: string): string {
   }
 }
 
@@ -23,7 +23,7 @@ function realClientIp(request: Request): string {
 
 // 经 LightCDN 时，真实访客 IP 由 X-Real-IP 透传，连接来自 LightCDN 的“非 anycast”
 // 边缘节点（即 Cloudflare 的亚太节点）。这些连接背后的访客均来自中国大陆，
-@@ -114,16 +107,15 @@ const APAC_COLOS = new Set([
+const APAC_COLOS = new Set([
   'SYD', 'MEL', 'BNE', 'PER', 'ADL', 'AKL', 'WLG', 'CHC',
 ]);
 
@@ -40,7 +40,7 @@ function clientCountry(request: Request): string {
 }
 
 
-@@ -202,7 +194,7 @@ async function readBounded(request: Request, limit: number): Promise<string | nu
+ async function readBounded(request: Request, limit: number): Promise<string | nu
   return new TextDecoder().decode(bytes);
 }
 
@@ -48,7 +48,7 @@ export async function handleIngest(request: Request, env: Env): Promise<Response
   const declaredLength = Number(request.headers.get('content-length') ?? '0');
   if (declaredLength > MAX_BODY_BYTES) return beaconResponse(413, 'payload too large');
 
-@@ -243,14 +235,14 @@ export async function handleIngest(request: Request, env: Env): Promise<Response
+export async function handleIngest(request: Request, env: Env): Promise<Response
 
   const now = Math.floor(Date.now() / 1000);
   const parts = partsForTs(now);
@@ -63,3 +63,4 @@ export async function handleIngest(request: Request, env: Env): Promise<Response
 
   await insertEvent(env.DB, rawTable(parts.suffix), [
     site.id,
+]
