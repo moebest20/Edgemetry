@@ -1,265 +1,65 @@
-/**
- * Event ingestion. One pageview should cost exactly one row written, so this
- * path does no UPDATEs, touches no indexed table, and never reads back what it
- * just wrote.
- */
-
-import { RAW_COLUMNS, alterRawTable, createRawTableSql, rawTable } from './db';
 import { partsForTs } from './time';
 import { isBot, parseUa } from './ua';
 import { computeVisitor } from './visitor';
-import { getRealIp } from './geo';
+
 
 /** Beacon bodies are tiny; anything larger is not one of ours. */
 const MAX_BODY_BYTES = 4096;
-const MAX_PATH_LENGTH = 512;
-const MAX_FIELD_LENGTH = 255;
-
-interface EventPayload {
-  n?: unknown;
-  d?: unknown;
-  u?: unknown;
-  r?: unknown;
-  w?: unknown;
-}
-
-const CORS_HEADERS = {
-  'access-control-allow-origin': '*',
-  'access-control-allow-methods': 'POST, OPTIONS',
-  'access-control-allow-headers': 'content-type',
-  'access-control-max-age': '86400',
-} as const;
-
-function beaconResponse(status: number, message?: string): Response {
-  return new Response(message ?? null, {
-    status,
-    headers: { ...CORS_HEADERS, 'cache-control': 'no-store' },
-  });
-}
-
-export function corsPreflight(): Response {
-  return new Response(null, { status: 204, headers: CORS_HEADERS });
-}
-
-function clamp(value: string, max: number): string {
-  return value.length > max ? value.slice(0, max) : value;
-}
-
-function normalizeDomain(raw: string): string {
-  return clamp(raw.trim().toLowerCase().replace(/^www\./, ''), MAX_FIELD_LENGTH);
-}
-
-function normalizePath(pathname: string): string {
-  const trimmed = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
-  return clamp(trimmed === '' ? '/' : trimmed, MAX_PATH_LENGTH);
-}
-
-/**
- * Only the referrer's host is kept. Full referrer URLs routinely carry search
- * terms, session tokens and internal paths — storing them would undercut the
- * whole point of the project.
- */
-function referrerHost(referrer: string, siteDomain: string): string {
-  if (referrer === '') return '';
-  try {
-    const host = new URL(referrer).hostname.toLowerCase().replace(/^www\./, '');
-    return host === siteDomain ? '' : clamp(host, MAX_FIELD_LENGTH);
-  } catch {
-    return '';
+@@ -68,17 +69,9 @@ function referrerHost(referrer: string, siteDomain: string): string {
   }
 }
 
-// 真实访客 IP：经边缘时取边缘追加在转发链末尾的地址，直连时用 cf-connecting-ip。
-// 信任判定与 geo.ts 的 getRealIp 共用同一套逻辑，避免两处各判各的。
-
+// 真实访客 IP：优先取 LightCDN 透传的客户端 IP，直连时回退 cf-connecting-ip
+function realClientIp(request: Request): string {
+  const cdnIp = request.headers.get('X-Real-IP');
+  if (cdnIp && cdnIp.trim()) return cdnIp.trim();
+  const xff = request.headers.get('x-forwarded-for');
+  if (xff) {
+    const first = xff.split(',')[0].trim();
+    if (first) return first;
+  }
+  return request.headers.get('cf-connecting-ip') ?? '';
+}
 
 // 经 LightCDN 时，真实访客 IP 由 X-Real-IP 透传，连接来自 LightCDN 的“非 anycast”
 // 边缘节点（即 Cloudflare 的亚太节点）。这些连接背后的访客均来自中国大陆，
-// 故命中任一亚太 colo 即标记为 CN。
-const APAC_COLOS = new Set([
-  // 日本
-  'NRT', 'HND', 'KIX', 'ITM', 'FUK', 'NGO', 'CTS',
-  // 新加坡
-  'SIN',
-  // 中国香港
-  'HKG',
-  // 韩国
-  'ICN', 'PUS', 'GMP',
-  // 中国台湾
-  'TPE', 'KHH', 'TNA',
-  // 泰国
-  'BKK',
-  // 马来西亚
-  'KUL',
-  // 菲律宾
-  'MNL',
-  // 印度尼西亚
-  'CGK', 'SUB', 'DPS',
-  // 越南
-  'SGN', 'HAN',
-  // 其他东南亚
-  'RGN', 'PNH', 'VTE', 'BWN',
-  // 南亚
-  'BOM', 'DEL', 'MAA', 'BLR', 'CCU', 'HYD', 'CMB', 'KTM', 'DAC', 'KHI', 'ISB', 'LHE', 'MLE',
-  // 中亚
-  'ALA', 'TSE', 'TAS', 'FRU', 'ULN',
-  // 大洋洲
+@@ -114,16 +107,15 @@ const APAC_COLOS = new Set([
   'SYD', 'MEL', 'BNE', 'PER', 'ADL', 'AKL', 'WLG', 'CHC',
 ]);
 
-async function clientCountry(request: Request, ip: string, trustedProxy: boolean): Promise<string> {
-  if (trustedProxy && ip) {           // 经边缘（非 anycast，连接来自亚太节点）
+function clientCountry(request: Request): string {
+  const realIp = request.headers.get('X-Real-IP');
+  if (realIp) {                       // 经 LightCDN（非 anycast，连接来自亚太节点）
     const colo = request.cf?.colo;
-    if (colo && APAC_COLOS.has(String(colo))) return 'CN';
+    if (colo && APAC_COLOS.has(colo)) return 'CN';
     // 极少数的非亚太 colo 才回退到 Cloudflare 国家字段
     const cc = request.cf?.country;
-    if (cc) return String(cc);
+    if (cc) return cc;
   }
-  return String(request.cf?.country ?? ''); // 直连：基于真实 IP，准确
+  return (request.cf?.country as string | undefined) ?? ''; // 直连：基于真实 IP，准确
 }
 
 
-/**
- * Screen width, kept as one of four buckets.
- *
- * The exact pixel width is a meaningful fingerprinting signal and we have no
- * use for it, so it is thrown away at the door rather than stored and bucketed
- * later.
- */
-function screenBucket(raw: unknown): string {
-  const width = typeof raw === 'number' ? raw : Number.parseInt(String(raw ?? ''), 10);
-  if (!Number.isFinite(width) || width <= 0) return '';
-  if (width >= 1440) return '≥ 1440px';
-  if (width >= 1024) return '1024–1439';
-  if (width >= 768) return '768–1023';
-  return '< 768px';
-}
-
-async function insertEvent(db: D1Database, table: string, values: unknown[]): Promise<void> {
-  const placeholders = RAW_COLUMNS.split(',').map(() => '?').join(', ');
-  const sql = `INSERT INTO ${table} (${RAW_COLUMNS}) VALUES (${placeholders})`;
-
-  try {
-    await db.prepare(sql).bind(...values).run();
-    return;
-  } catch (error) {
-    const message = String(error);
-    // Always recover from a missing table, even if this isolate believed it
-    // existed — the rollup job drops tables, and a cached belief must never be
-    // the reason an event is lost.
-    if (/no such table/i.test(message)) {
-      await db.prepare(createRawTableSql(table)).run();
-    } else if (/no such column|has no column named/i.test(message)) {
-      // The hour in flight was created by an older build. Widening it is DDL,
-      // so it costs nothing and the event still lands in its own hour.
-      await alterRawTable(db, table);
-    } else {
-      throw error;
-    }
-  }
-
-  await db.prepare(sql).bind(...values).run();
-}
-
-/**
- * Read a body of at most `limit` bytes, or null if it runs past that.
- *
- * The Content-Length check upstream only catches clients that declare their
- * size honestly. Reading the stream chunk by chunk and cancelling it at the
- * cap is what stops a chunked or mislabelled body from being buffered whole.
- */
-async function readBounded(request: Request, limit: number): Promise<string | null> {
-  if (!request.body) return '';
-
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let received = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    received += value.byteLength;
-    if (received > limit) {
-      await reader.cancel();
-      return null;
-    }
-    chunks.push(value);
-  }
-
-  const bytes = new Uint8Array(received);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
+@@ -202,7 +194,7 @@ async function readBounded(request: Request, limit: number): Promise<string | nu
   return new TextDecoder().decode(bytes);
 }
 
-export async function handleIngest(request: Request, env: Env, trustedProxy = false): Promise<Response> {
+export async function handleIngest(request: Request, env: Env): Promise<Response> {
   const declaredLength = Number(request.headers.get('content-length') ?? '0');
   if (declaredLength > MAX_BODY_BYTES) return beaconResponse(413, 'payload too large');
 
-  const raw = await readBounded(request, MAX_BODY_BYTES);
-  if (raw === null) return beaconResponse(413, 'payload too large');
-
-  let payload: EventPayload;
-  try {
-    payload = JSON.parse(raw) as EventPayload;
-  } catch {
-    return beaconResponse(400, 'invalid payload');
-  }
-
-  const userAgent = request.headers.get('user-agent') ?? '';
-  // Bots are dropped before any write so they never touch the row budget.
-  if (isBot(userAgent)) return beaconResponse(204);
-
-  if (typeof payload.d !== 'string' || typeof payload.u !== 'string') {
-    return beaconResponse(400, 'invalid payload');
-  }
-
-  const domain = normalizeDomain(payload.d);
-  const site = await env.DB.prepare('SELECT id FROM sites WHERE domain = ?')
-    .bind(domain)
-    .first<{ id: number }>();
-
-  // A clear 404 here is worth the enumeration risk: "I pasted the snippet and
-  // nothing showed up" is the single most common self-hosting failure, and the
-  // usual cause is a domain mismatch.
-  if (!site) return beaconResponse(404, `site not registered: ${domain}`);
-
-  let target: URL;
-  try {
-    target = new URL(payload.u);
-  } catch {
-    return beaconResponse(400, 'invalid url');
-  }
+@@ -243,14 +235,14 @@ export async function handleIngest(request: Request, env: Env): Promise<Response
 
   const now = Math.floor(Date.now() / 1000);
   const parts = partsForTs(now);
-  const ip = getRealIp(request, trustedProxy);
+  const ip = realClientIp(request);
   const visitor = await computeVisitor(env.DB, parts, site.id, ip, userAgent);
 
   const { browser, os, device } = parseUa(userAgent);
   const name = typeof payload.n === 'string' && payload.n !== '' ? clamp(payload.n, 64) : 'pageview';
   const referrer = typeof payload.r === 'string' ? payload.r : '';
   const params = target.searchParams;
-  const country = await clientCountry(request, ip, trustedProxy);
+  const country = await clientCountry(request, ip);
 
   await insertEvent(env.DB, rawTable(parts.suffix), [
     site.id,
-    now,
-    visitor,
-    name,
-    normalizePath(target.pathname),
-    referrerHost(referrer, domain),
-    clamp(country, 8),
-    browser,
-    os,
-    device,
-    screenBucket(payload.w),
-    clamp(params.get('utm_source') ?? '', MAX_FIELD_LENGTH),
-    clamp(params.get('utm_medium') ?? '', MAX_FIELD_LENGTH),
-    clamp(params.get('utm_campaign') ?? '', MAX_FIELD_LENGTH),
-  ]);
-
-  return beaconResponse(204);
-}
