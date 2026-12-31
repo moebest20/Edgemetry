@@ -105,6 +105,12 @@ function iterationsFor(env: Env): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 15_000;
 }
 
+function noStoreRedirect(c: AppContext, location: string): Response {
+  const response = c.redirect(location, 302);
+  response.headers.set('cache-control', 'no-store');
+  return response;
+}
+
 /**
  * The CDN edges in front of this Worker, as CIDR blocks.
  *
