@@ -7,7 +7,6 @@ import { computeVisitor } from './visitor';
 const MAX_BODY_BYTES = 4096;
 function referrerHost(referrer: string, siteDomain: string): string {
   }
-}
 
 // 真实访客 IP：优先取 LightCDN 透传的客户端 IP，直连时回退 cf-connecting-ip
 function realClientIp(request: Request): string {
